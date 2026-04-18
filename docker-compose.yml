@@ -1,0 +1,70 @@
+version: '3.8'
+
+services:
+  # 1. Local Blockchain (Requirement 16)
+  hardhat:
+    build: .
+    ports:
+      - "8545:8545"
+    command: npx hardhat node
+
+  # 2. Database (PostgreSQL 15 - Requirement 16)
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: zkrollup
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 3. One-off Contract Deployment (Requirement 16)
+  deployer:
+    build: .
+    depends_on:
+      - hardhat
+    volumes:
+      - ./deployments:/app/deployments 
+    environment:
+      - RPC_URL=http://hardhat:8545
+    command: >
+      sh -c "sleep 5 && npx hardhat run scripts/deploy.js --network localhost"
+
+  # 4. Backend: API, Relayer, and Indexer (Requirement 16)
+  backend:
+    build: ./backend
+    ports:
+      - "4000:4000"
+    volumes:
+      - ./deployments:/deployments 
+    environment:
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres
+      - DB_NAME=zkrollup
+      - ADDRESSES_PATH=/deployments/addresses.json
+    depends_on:
+      postgres:
+        condition: service_healthy
+      deployer:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4000/api/state"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # 5. Flutter Frontend (Requirement 16)
+  flutter:
+    build: ./frontend
+    ports:
+      - "8080:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
